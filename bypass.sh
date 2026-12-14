@@ -82,15 +82,17 @@ LICENSE_STATE_FILE="packages/@n8n/backend-common/src/license-state.ts"
 BANNER_FILE="packages/frontend/editor-ui/src/components/banners/NonProductionLicenseBanner.vue"
 NEW_BANNER_FILE="packages/frontend/editor-ui/src/features/shared/banners/components/banners/NonProductionLicenseBanner.vue"
 PROJECT_TABS_FILE="packages/frontend/editor-ui/src/features/collaboration/projects/components/ProjectTabs.vue"
+SETTINGS_STORE_FILE="packages/frontend/@n8n/stores/src/settings.store.ts"
 DOCKER_FILE="docker/images/n8n/Dockerfile"
 
 require_file "$LICENSE_FILE"
 require_file "$LICENSE_STATE_FILE"
 require_file "$PROJECT_TABS_FILE"
+require_file "$SETTINGS_STORE_FILE"
 require_file "$DOCKER_FILE"
 
 # Check if license bypass is already applied
-if grep -q "return true;" "$LICENSE_FILE" && grep -q "Enterprise Edition" "$LICENSE_FILE"; then
+if grep -q "return true;" "$LICENSE_FILE" && grep -q "Free Enterprise" "$LICENSE_FILE"; then
     echo -e "${YELLOW}License bypass already applied!${NC}"
     echo -e "${GREEN}Development mode is ready.${NC}"
     exit 0
@@ -110,7 +112,7 @@ echo -e "${YELLOW}Applying license bypass to $LICENSE_FILE...${NC}"
 
 # Replace the license renewal warning. Matched up to the terminating semicolon
 # rather than to end-of-line: upstream wraps this declaration across two lines.
-perl -0777 -pi -e 's/const LICENSE_RENEWAL_DISABLED_WARNING\s*=[^;]*;/const LICENSE_RENEWAL_DISABLED_WARNING = \x27Enterprise Edition\x27;/s' "$LICENSE_FILE"
+perl -0777 -pi -e 's/const LICENSE_RENEWAL_DISABLED_WARNING\s*=[^;]*;/const LICENSE_RENEWAL_DISABLED_WARNING = \x27Free Enterprise\x27;/s' "$LICENSE_FILE"
 
 # isLicensed() is the single chokepoint every wrapper below funnels through.
 perl -0777 -pi -e 's/(isLicensed\(feature: BooleanLicenseFeature\) \{)[^}]*\}/$1\n\t\treturn true;\n\t}/s' "$LICENSE_FILE"
@@ -127,23 +129,37 @@ sed -i 's/return this\.getValue(LICENSE_QUOTAS\.USERS_LIMIT) ?? UNLIMITED_LICENS
 sed -i 's/return this\.getValue(LICENSE_QUOTAS\.TRIGGER_LIMIT) ?? UNLIMITED_LICENSE_QUOTA;/return UNLIMITED_LICENSE_QUOTA;/' "$LICENSE_FILE"
 sed -i 's/return this\.getValue(LICENSE_QUOTAS\.VARIABLES_LIMIT) ?? UNLIMITED_LICENSE_QUOTA;/return UNLIMITED_LICENSE_QUOTA;/' "$LICENSE_FILE"
 sed -i 's/return this\.getValue(LICENSE_QUOTAS\.TEAM_PROJECT_LIMIT) ?? 0;/return 999;/' "$LICENSE_FILE"
+sed -i 's/return this\.getValue(LICENSE_QUOTAS\.AI_CREDITS) ?? 0;/return 9999;/' "$LICENSE_FILE"
 
 # getWorkflowHistoryPruneLimit() is a multi-line `return (...)` upstream, so the
 # whole method body is replaced rather than a single line.
 perl -0777 -pi -e 's/(getWorkflowHistoryPruneLimit\(\) \{).*?(\n\t\})/$1\n\t\treturn UNLIMITED_LICENSE_QUOTA;$2/s' "$LICENSE_FILE"
 
-# Replace plan name
-sed -i 's/return this\.getValue(\x27planName\x27) ?? \x27Community\x27;/return this.getValue(\x27planName\x27) ?? \x27Cracked\x27;/' "$LICENSE_FILE"
+# Replace plan name. Upstream refactored getPlanName() into a multi-line
+# method in 3.5.6 (entitlement merging plus mismatch logging), so the whole
+# body is replaced rather than the old one-line `?? 'Community'` default.
+# Same `\n\t}` anchoring as getWorkflowHistoryPruneLimit() above: the method's
+# own closing brace is the first one at single-tab indentation.
+perl -0777 -pi -e 's/(getPlanName\(\): string \{).*?(\n\t\})/$1\n\t\treturn \x27Free Enterprise\x27;$2/s' "$LICENSE_FILE"
+
+# isEnterprisePlan() compares getPlanName() against 'Enterprise'. Since the plan
+# name is now 'Free Enterprise', that comparison would be permanently false and
+# would disable every enterprise-gated default (AI settings, MCP, skill sync,
+# project roles). Force it to true. (sed BRE: parens are literal unescaped;
+# \(\) would be an empty group and never match the literal "()".)
+sed -i 's/return this\.getPlanName() === \x27Enterprise\x27;/return true;/' "$LICENSE_FILE"
 
 echo -e "${GREEN}✓ Applied license bypass to $LICENSE_FILE${NC}"
-verify "license.ts: renewal warning rebranded" "$LICENSE_FILE" 'LICENSE_RENEWAL_DISABLED_WARNING = \x27Enterprise Edition\x27;'
+verify "license.ts: renewal warning rebranded" "$LICENSE_FILE" 'LICENSE_RENEWAL_DISABLED_WARNING = \x27Free Enterprise\x27;'
 verify "license.ts: isLicensed() returns true" "$LICENSE_FILE" 'isLicensed\(feature: BooleanLicenseFeature\) \{\s*return true;'
 verify_absent "license.ts: no LICENSE_FEATURES checks remain" "$LICENSE_FILE" 'return this\.isLicensed\(LICENSE_FEATURES\.'
 verify "license.ts: isAPIDisabled() returns false" "$LICENSE_FILE" 'isAPIDisabled\(\) \{\s*return false;'
 verify "license.ts: users quota unlimited" "$LICENSE_FILE" 'getUsersLimit\(\) \{\s*return UNLIMITED_LICENSE_QUOTA;'
 verify "license.ts: workflow history prune unlimited" "$LICENSE_FILE" 'getWorkflowHistoryPruneLimit\(\) \{\s*return UNLIMITED_LICENSE_QUOTA;'
 verify "license.ts: team project limit raised" "$LICENSE_FILE" 'return 999;'
-verify "license.ts: plan name replaced" "$LICENSE_FILE" '\x27Cracked\x27'
+verify "license.ts: ai credits quota raised" "$LICENSE_FILE" 'getAiCredits\(\) \{\s*return 9999;'
+verify "license.ts: plan name replaced" "$LICENSE_FILE" '\x27Free Enterprise\x27'
+verify "license.ts: isEnterprisePlan() returns true" "$LICENSE_FILE" 'isEnterprisePlan\(\): boolean \{\s*return true;'
 
 # ---------------------------------------------------------------------------
 # packages/@n8n/backend-common/src/license-state.ts (the live code path)
@@ -188,6 +204,18 @@ echo -e "${YELLOW}Fixing Variables tab visibility in ProjectTabs.vue...${NC}"
 perl -0777 -pi -e 's/if \([^\n]*\) \{(\n\t*tabs\.push\(createTab\(\x27mainSidebar\.variables\x27)/if (true) {$1/s' "$PROJECT_TABS_FILE"
 
 verify "ProjectTabs.vue: Variables tab always visible" "$PROJECT_TABS_FILE" 'if \(true\) \{\s*tabs\.push\(createTab\(\x27mainSidebar\.variables\x27'
+
+# ---------------------------------------------------------------------------
+# Frontend: plan-name based enterprise checks in the settings store
+# ---------------------------------------------------------------------------
+echo -e "${YELLOW}Fixing isEnterprisePlan in $SETTINGS_STORE_FILE...${NC}"
+
+# The store derives isEnterprisePlan/isCommunityPlan by string-comparing the
+# plan name from the backend settings. The backend now reports 'Free Enterprise',
+# so both comparisons would be false and enterprise-only UI sections would hide.
+sed -i 's/const isEnterprisePlan = computed(() => planName\.value\.toLowerCase() === \x27enterprise\x27);/const isEnterprisePlan = computed(() => true);/' "$SETTINGS_STORE_FILE"
+
+verify "settings.store.ts: isEnterprisePlan always true" "$SETTINGS_STORE_FILE" 'const isEnterprisePlan = computed\(\(\) => true\);'
 
 # ---------------------------------------------------------------------------
 # Frontend: hide the non-production license banner
@@ -267,6 +295,7 @@ else
 
 - Bypassed all license checks to return true
 - Set unlimited quotas for development
+- Reported plan as 'Free Enterprise'
 - Made the image usable under an arbitrary UID (OpenShift)
 "
         echo -e "${GREEN}Changes committed successfully!${NC}"

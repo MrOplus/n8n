@@ -68,7 +68,10 @@ changes ship without waiting for a new n8n release.
 ## What `bypass.sh` Patches
 
 - `packages/@n8n/backend-common/src/license-state.ts` — license checks return `true`, quotas unlimited
-- `packages/cli/src/license.ts` — same, for the deprecated wrappers still in use
+- `packages/cli/src/license.ts` — same, for the deprecated wrappers still in use; the plan is
+  reported as `Free Enterprise` and `isEnterprisePlan()` forced to `true`
+- `packages/frontend/@n8n/stores/src/settings.store.ts` — `isEnterprisePlan` forced to `true`, so
+  the renamed plan does not hide enterprise-only UI sections
 - `ProjectTabs.vue` — the Variables tab is always shown
 - `NonProductionLicenseBanner.vue` — banner hidden
 - `docker/images/n8n/Dockerfile` — stable release type, plus arbitrary-UID support (see below)
